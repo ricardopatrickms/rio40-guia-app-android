@@ -27,7 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import android.widget.Toast
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -123,6 +126,7 @@ fun DialogCheckInEmbarque(
      */
     obrigatorio: Boolean = false,
 ) {
+    val contexto = LocalContext.current
     var erro by remember { mutableStateOf<String?>(null) }
     var pagamentoSalvo by remember { mutableStateOf(false) }
     var salvandoStatus by remember { mutableStateOf(false) }
@@ -131,6 +135,20 @@ fun DialogCheckInEmbarque(
 
     var dialogoMotivo by remember { mutableStateOf(false) }
     var dialogoParcial by remember { mutableStateOf(false) }
+    /*
+     * Trava de envio, sem tela a mais: o status só vai para a API pelo toque
+     * do guia numa opção do seletor (ou no botão do motivo / do parcial), e só
+     * para a reserva que estava na tela quando ele ABRIU o seletor. Se o
+     * diálogo passar a mostrar outra reserva (no Geocheck-in ele troca do
+     * penúltimo para o último ponto sem fechar), nada é enviado.
+     */
+    var reservaAoAbrir by remember { mutableStateOf<Int?>(null) }
+    var reservaArmada by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(reserva.id) {
+        reservaArmada = null
+        dialogoMotivo = false
+        dialogoParcial = false
+    }
 
     var motivos by remember { mutableStateOf<RespostaMotivos?>(null) }
     var carregandoMotivos by remember { mutableStateOf(false) }
@@ -243,12 +261,35 @@ fun DialogCheckInEmbarque(
     }
 
     fun gravarStatus(statusId: Int, motivo: Int? = null, parcial: Map<String, Int>? = null) {
+        // Trava: só grava a reserva armada na escolha, e uma vez por toque.
+        if (reservaArmada != reserva.id || salvandoStatus) {
+            if (reservaArmada != reserva.id) {
+                reservaArmada = null
+                dialogoMotivo = false
+                dialogoParcial = false
+            }
+            return
+        }
         erro = null
         salvandoStatus = true
         acoes.trocarStatus(statusId, motivo, parcial) { falha ->
             salvandoStatus = false
             if (falha == null) {
+                // Aviso a cada check-in, com o ponto marcado: o guia sabe que
+                // gravou antes de a modal passar para a próxima reserva.
+                if (statusId == STATUS_CHECK_IN) {
+                    val quem = listOfNotNull(
+                        reserva.embarque?.takeIf { it.isNotBlank() },
+                        reserva.pax?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    Toast.makeText(
+                        contexto,
+                        contexto.getString(R.string.check_in_feito) + if (quem.isBlank()) "" else "\n$quem",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
                 statusLocal = statusId
+                reservaArmada = null
                 dialogoMotivo = false
                 dialogoParcial = false
                 aoRecarregar()
@@ -260,6 +301,10 @@ fun DialogCheckInEmbarque(
 
     fun escolherStatus(id: Int) {
         if (bloqueado || salvandoStatus || enviando) return
+        // Trava: o seletor foi aberto para ESTA reserva?
+        if (reservaAoAbrir != reserva.id) return
+        reservaAoAbrir = null
+        reservaArmada = reserva.id
         when (id) {
             STATUS_CHECK_IN -> gravarStatus(STATUS_CHECK_IN)
             STATUS_NO_SHOW -> {
@@ -305,12 +350,36 @@ fun DialogCheckInEmbarque(
 
     AlertDialog(
         onDismissRequest = { if (!obrigatorio && !enviando && !salvandoStatus && !salvandoPagamento) aoFechar() },
+        // Último embarque: outra cor, para não se confundir com a modal comum.
+        containerColor = if (obrigatorio) Color(0xFFFFFBEB) else AlertDialogDefaults.containerColor,
         title = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // A mesma frase do popup dos EMBARQUES DO DIA, em destaque.
+                if (obrigatorio) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFFBBF24))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "ÚLTIMO EMBARQUE",
+                            color = Color(0xFF451A03),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "Marque o status desta reserva para continuar.",
+                            color = Color(0xFF451A03),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -413,11 +482,24 @@ fun DialogCheckInEmbarque(
                     titulo = stringResource(R.string.checkin_status),
                     icone = R.drawable.ic_lucide_clipboard_check,
                 ) {
+                    if (obrigatorio) {
+                        Text(
+                            "ÚLTIMO EMBARQUE",
+                            color = Color(0xFF451A03),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFFBBF24))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                     SeletorStatus(
                         atual = opcaoAtual,
                         opcoes = opcoesStatus.filter { it.permitido || it.id == statusAtual },
                         bloqueado = bloqueado || salvandoStatus || enviando,
                         carregando = salvandoStatus || enviando,
+                        aoAbrir = { reservaAoAbrir = reserva.id },
                         aoEscolher = ::escolherStatus,
                     )
                 }
@@ -629,6 +711,29 @@ fun DialogCheckInEmbarque(
         ),
     )
 
+    // Gravando o status: nada aceita toque até terminar.
+    if (salvandoStatus) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {},
+            properties = androidx.compose.ui.window.DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator()
+                Text(stringResource(R.string.salvando))
+            }
+        }
+    }
+
     if (dialogoMotivo) {
         AlertDialog(
             onDismissRequest = { if (!salvandoStatus) dialogoMotivo = false },
@@ -779,6 +884,8 @@ private fun SeletorStatus(
     opcoes: List<OpcaoStatus>,
     bloqueado: Boolean,
     carregando: Boolean = false,
+    /** O guia abriu a lista: quem chama guarda para qual reserva foi. */
+    aoAbrir: () -> Unit = {},
     aoEscolher: (Int) -> Unit,
 ) {
     var aberto by remember { mutableStateOf(false) }
@@ -788,7 +895,7 @@ private fun SeletorStatus(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(atual.corAtiva)
-                .clickable(enabled = !bloqueado && !carregando) { aberto = true }
+                .clickable(enabled = !bloqueado && !carregando) { aoAbrir(); aberto = true }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

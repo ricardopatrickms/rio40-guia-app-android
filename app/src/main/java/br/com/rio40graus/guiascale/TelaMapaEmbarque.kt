@@ -2275,6 +2275,18 @@ private fun CartaoEmbarque(
     var idoso by remember { mutableStateOf("0") }
     var statusLocal by remember(reserva.id) { mutableStateOf(reserva.status?.id) }
     var erroStatus by remember { mutableStateOf<String?>(null) }
+    /*
+     * Trava de envio, sem tela a mais: o status só vai para a API pelo toque
+     * do guia numa opção do seletor (ou no botão do motivo / parcial / QTD), e
+     * só para a reserva que estava no card quando ele ABRIU o seletor.
+     */
+    var reservaAoAbrir by remember { mutableStateOf<Int?>(null) }
+    var reservaArmada by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(reserva.id) {
+        reservaArmada = null
+        dialogoMotivo = false
+        dialogoParcial = false
+    }
 
     LaunchedEffect(reserva.status?.id) {
         statusLocal = reserva.status?.id
@@ -2360,10 +2372,20 @@ private fun CartaoEmbarque(
         || statusLocal == STATUS_CHECK_IN
 
     fun gravarStatus(statusId: Int, motivo: Int? = null, parcial: Map<String, Int>? = null) {
+        // Trava: só grava a reserva armada na escolha.
+        if (reservaArmada != reserva.id || enviando) {
+            if (reservaArmada != reserva.id) {
+                reservaArmada = null
+                dialogoMotivo = false
+                dialogoParcial = false
+            }
+            return
+        }
         erroStatus = null
         aoTrocarStatus(statusId, motivo, parcial) { falha ->
             if (falha == null) {
                 statusLocal = statusId
+                reservaArmada = null
                 dialogoMotivo = false
                 dialogoParcial = false
                 dialogoQtd = false
@@ -2391,6 +2413,8 @@ private fun CartaoEmbarque(
         embarcouChd = embarcados.chd.toString()
         embarcouInf = embarcados.inf.toString()
         erroStatus = null
+        // O "Salvar" do QTD também troca o status (PARCIAL / CHECK-IN).
+        reservaArmada = reserva.id
         dialogoQtd = true
     }
 
@@ -2457,6 +2481,10 @@ private fun CartaoEmbarque(
 
     fun escolherStatus(id: Int) {
         if (bloqueado || enviando || id == statusLocal) return
+        // Trava: o seletor foi aberto para ESTA reserva?
+        if (reservaAoAbrir != reserva.id) return
+        reservaAoAbrir = null
+        reservaArmada = reserva.id
         when (id) {
             STATUS_CHECK_IN -> gravarStatus(STATUS_CHECK_IN)
             STATUS_NO_SHOW -> {
@@ -2899,6 +2927,7 @@ private fun CartaoEmbarque(
                         opcoes = opcoesStatus.filter { it.permitido || it.id == statusLocal },
                         bloqueado = bloqueado || enviando,
                         carregando = enviando,
+                        aoAbrir = { reservaAoAbrir = reserva.id },
                         aoEscolher = ::escolherStatus,
                     )
                 }
@@ -3126,6 +3155,8 @@ private fun SeletorStatusEmbarque(
     opcoes: List<OpcaoStatusEmbarque>,
     bloqueado: Boolean,
     carregando: Boolean = false,
+    /** O guia abriu a lista: quem chama guarda para qual reserva foi. */
+    aoAbrir: () -> Unit = {},
     aoEscolher: (Int) -> Unit,
 ) {
     var menuAberto by remember { mutableStateOf(false) }
@@ -3135,7 +3166,7 @@ private fun SeletorStatusEmbarque(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(atual.corAtiva)
-                .clickable(enabled = !bloqueado && !carregando) { menuAberto = true }
+                .clickable(enabled = !bloqueado && !carregando) { aoAbrir(); menuAberto = true }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
