@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -255,6 +256,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        /*
+         * Splash do sistema: fundo azul + ícone no centro (o SO arredonda).
+         * Sem arte em tela cheia — só a marca circular sobre o azul.
+         */
+        var manterSplash = true
+        installSplashScreen().setKeepOnScreenCondition { manterSplash }
+
         super.onCreate(savedInstanceState)
         /*
          * A partir do Android 15 o sistema desenha por baixo das barras quer o
@@ -264,6 +272,10 @@ class MainActivity : ComponentActivity() {
          */
         enableEdgeToEdge()
         Sessao.carregar(this)
+        lifecycleScope.launch {
+            delay(900)
+            manterSplash = false
+        }
         if (Sessao.autenticado && Sessao.nome.isNullOrBlank()) {
             atualizarPerfil()
         }
@@ -2499,15 +2511,11 @@ private fun iniciaisDoNome(nome: String?): String {
 }
 
 /**
- * A marca: o logo do Titan X, embutido no app.
+ * A marca: logo Rio 40° turismo, embutido no app.
  *
- * Antes vinha do servidor (o logo da agência, lido do Supabase do app web), mas
- * a marca do produto é fixa — o mesmo símbolo (a bússola/X) que aparece no ícone
- * do app. Ficar embutido também garante que a tela de entrada desenhe offline,
- * sem depender de rede.
- *
- * O fundo branco e o `ContentScale.Fit` mantêm o `variant="mark"`: o logo tem
- * fundo transparente e o quadrado branco arredondado é o cartão da marca.
+ * Fica no APK (drawable-nodpi) para a tela de entrada desenhar offline,
+ * sem depender de rede. O fundo branco do cartão + ContentScale.Fit
+ * enquadram a arte no quadrado arredondado.
  */
 @Composable
 internal fun Marca(tamanho: Dp = 64.dp) {

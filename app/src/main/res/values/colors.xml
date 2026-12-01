@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Fundo branco do ícone: a bússola Titan X é azul-marinho e o logo
-         oficial vem sobre branco (assets/logo/logo-rio-cor.png). -->
+    <!-- Fundo do adaptive icon / splash: branco — o logo Rio 40° é azul. -->
     <color name="ic_launcher_background">#FFFFFF</color>
 
     <!-- O fundo do app web (60 14% 97%). Serve de windowBackground para a
