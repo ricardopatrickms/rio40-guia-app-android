@@ -85,6 +85,7 @@
     <string name="embarque_recarregar">Tentar de novo</string>
     <string name="check_in">Check-in</string>
     <string name="check_in_feito">Check-in feito</string>
+    <string name="salvando">Salvando…</string>
     <string name="embarque_apto">Apto %1$s</string>
     <string name="embarque_lista_pax">%1$d pax</string>
     <string name="rastreio_ligado_pelo_checkin">Rastreio ligado no primeiro check-in.</string>

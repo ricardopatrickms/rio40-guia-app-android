@@ -869,6 +869,10 @@ fun TelaEmbarque(
                     ) { falha ->
                         enviando = null
                         aoTerminar(falha)
+                        // Status gravado: fecha. Sem isto o diálogo ficava aberto
+                        // e, depois do último ponto, voltava a mostrar a reserva
+                        // anterior sem o guia perceber.
+                        if (falha == null) editando = null
                     }
                 },
                 salvarPagamentos = { itens, aoTerminar ->
