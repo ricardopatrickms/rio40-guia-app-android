@@ -52,6 +52,11 @@
     <string name="embarque_atualizar">Atualizar</string>
     <string name="embarque_iniciar">Iniciar embarque</string>
     <string name="embarque_parar">Parar embarque</string>
+    <string name="mapa_embarque_inicie_geocheckin">Inicie o embarque (Geocheck-in) antes de marcar o status.</string>
+    <string name="mapa_embarque_finalize_antes">Finalize todas as reservas antes de encerrar: faltam %1$d (marque check-in, no show ou parcial).</string>
+    <string name="embarque_outro_aparelho">Embarque em outro aparelho</string>
+    <string name="embarque_conflito_titulo">Embarque interrompido</string>
+    <string name="entendi">Entendi</string>
     <string name="embarque_legenda_atraso">Atraso:</string>
     <string name="embarque_atraso_ate_15">até 15 min</string>
     <string name="embarque_atraso_acima_15">acima de 15 min</string>

@@ -242,7 +242,11 @@ class RastreioService : LifecycleService() {
                 // 2) Marca no painel onde o guia encerrou (bandeira vermelha).
                 if (lat != null && lng != null) {
                     try {
-                        Rede.api.encerrarEmbarque(PedidoEncerramento(lat, lng, mapa))
+                        // Com o meu dispositivo_id: o servidor só fecha a
+                        // sessão de embarque se ela for deste aparelho.
+                        Rede.api.encerrarEmbarque(
+                            PedidoEncerramento(lat, lng, mapa, Aparelho.id(this@RastreioService)),
+                        )
                     } catch (erro: Exception) {
                         // Best-effort: o que importa é encerrar o rastreio.
                     }

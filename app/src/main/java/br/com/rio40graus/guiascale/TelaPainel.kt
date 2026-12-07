@@ -46,11 +46,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import br.com.rio40graus.guiascale.rede.TempoReal
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -177,6 +179,31 @@ fun TelaPainel(
 
     LaunchedEffect(recarregarBloqueios) {
         recarregarListaBloqueios()
+    }
+
+    // Aprovação/recusa no painel web chega pelo canal pessoal do guia.
+    val usuIdTempoReal = remember {
+        if (Sessao.ehAdmin) Sessao.guiaInspecionadoId else Sessao.usuId
+    }
+    DisposableEffect(usuIdTempoReal) {
+        val id = usuIdTempoReal
+        if (id == null || id <= 0) {
+            return@DisposableEffect onDispose { }
+        }
+        val conexao = TempoReal(listOf("guia.$id")) { _, evento, dados ->
+            if (evento == "bloqueio.atualizado") {
+                recarregarBloqueios++
+                val situacao = dados?.get("situacao")?.asString.orEmpty()
+                val aviso = when (situacao.lowercase()) {
+                    "aprovada" -> "Seu bloqueio foi aprovado"
+                    "recusada" -> "Seu bloqueio foi recusado"
+                    else -> "Bloqueio atualizado"
+                }
+                Toast.makeText(contexto, aviso, Toast.LENGTH_SHORT).show()
+            }
+        }
+        conexao.ligar()
+        onDispose { conexao.desligar() }
     }
 
     LaunchedEffect(periodo) {

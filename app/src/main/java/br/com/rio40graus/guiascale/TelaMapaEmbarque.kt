@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -105,6 +106,7 @@ import br.com.rio40graus.guiascale.rede.PagamentoFornecedor
 import br.com.rio40graus.guiascale.rede.ParcelaOpcao
 import br.com.rio40graus.guiascale.rede.ParcialEmbarque
 import br.com.rio40graus.guiascale.rede.ReservaEmbarque
+import br.com.rio40graus.guiascale.rede.RespostaInicioEmbarque
 import br.com.rio40graus.guiascale.rede.RespostaMotivos
 import br.com.rio40graus.guiascale.rede.STATUS_CHECK_IN
 import br.com.rio40graus.guiascale.rede.STATUS_NO_SHOW
@@ -189,6 +191,15 @@ fun TelaMapaEmbarque(
         itens: List<ItemProdutoReserva>,
         aoTerminar: (String?) -> Unit,
     ) -> Unit = { _, _, _, aoTerminar -> aoTerminar(null) },
+    /** Sessão de Geocheck-in (GPS) ativa — o mesmo estado do botão do Geocheck-in. */
+    embarqueAtivo: Boolean = false,
+    /** Liga/desliga o rastreio; mapaId do mapa em curso, ou null ao parar. */
+    aoAlternarEmbarque: (mapaId: Int?) -> Unit = {},
+    /**
+     * Espelho da trava de um aparelho por vez. Sem isto o botão "Iniciar"
+     * apareceria livre enquanto outro aparelho já detém a sessão.
+     */
+    aoCarregarStatusEmbarque: ((RespostaInicioEmbarque?) -> Unit) -> Unit = { it(null) },
 ) {
     val hojeIso = remember { dataIsoMapaHoje() }
     var dataSelecionada by remember { mutableStateOf(hojeIso) }
@@ -201,6 +212,7 @@ fun TelaMapaEmbarque(
     var mapaSelecionadoId by remember { mutableStateOf<Int?>(null) }
     var enviando by remember { mutableStateOf<Int?>(null) }
     var editando by remember { mutableStateOf<Pair<MapaEmbarque, ReservaEmbarque>?>(null) }
+    var bloqueioOutroAparelho by remember { mutableStateOf<String?>(null) }
     var ocorrencias by remember { mutableStateOf<List<OcorrenciaMapa>>(emptyList()) }
     var relatoNovo by remember { mutableStateOf("") }
     var salvandoOcorrencia by remember { mutableStateOf(false) }
@@ -231,6 +243,7 @@ fun TelaMapaEmbarque(
     var meuUsuId by remember { mutableStateOf(Sessao.usuId) }
 
     val dataExibicao = remember(dataSelecionada) { formatarDataMapaBr(dataSelecionada) }
+    val ehHoje = dataSelecionada == hojeIso
     val semNome = stringResource(R.string.conta_sem_nome)
 
     LaunchedEffect(Unit) {
@@ -240,6 +253,25 @@ fun TelaMapaEmbarque(
                 ?: semNome
             meuUsuId = Sessao.usuId
         }
+    }
+
+    fun sincronizarTrava() {
+        if (Sessao.ehAdmin || !ehHoje) {
+            bloqueioOutroAparelho = null
+            return
+        }
+        aoCarregarStatusEmbarque { r ->
+            bloqueioOutroAparelho = if (r?.ativo == true && r.meu != true && !embarqueAtivo) {
+                r.aparelho?.let { "Embarque em outro aparelho ($it)" }
+                    ?: "Embarque em outro aparelho"
+            } else {
+                null
+            }
+        }
+    }
+
+    LaunchedEffect(ehHoje, recarregar, embarqueAtivo) {
+        if (ehHoje) sincronizarTrava() else bloqueioOutroAparelho = null
     }
 
     fun aplicarMapas(resultado: List<MapaEmbarque>?) {
@@ -309,11 +341,66 @@ fun TelaMapaEmbarque(
         }
     }
 
+    /*
+     * Tempo real (Reverb) — o mesmo do Geocheck-in / web (useRealtimeMapa).
+     * Quando o painel altera a reserva, o aviso chega aqui e a tela rebusca
+     * pela API sem spinner. Sem isto o guia só via a mudança no pull-to-refresh.
+     */
+    val idsMapas = remember(mapas) { mapas.orEmpty().map { it.id } }
+    val canaisTempoReal = remember(idsMapas, meuUsuId) {
+        buildList {
+            idsMapas.distinct().sorted().forEach { add("mapa.$it") }
+            meuUsuId?.let { add("guia.$it") }
+        }
+    }
+    DisposableEffect(canaisTempoReal, dataSelecionada) {
+        val conexao = br.com.rio40graus.guiascale.rede.TempoReal(canaisTempoReal) { _, evento, _ ->
+            when (evento) {
+                "reserva.atualizada", "acerto.atualizado", "mapa.atualizado" -> {
+                    recarregarSilencioso()
+                }
+                "guia.inicio", "guia.encerramento" -> sincronizarTrava()
+            }
+        }
+        conexao.ligar()
+        onDispose { conexao.desligar() }
+    }
+
     val todos = mapas.orEmpty()
     val emAndamento = remember(todos) { todos.filter { !it.bloqueado } }
     val finalizados = remember(todos) { todos.filter { it.bloqueado } }
     val daAba = if (abaFinalizados) finalizados else emAndamento
     val mapaAtual = daAba.firstOrNull { it.id == mapaSelecionadoId } ?: daAba.firstOrNull()
+
+    /** Mapa dono do rastro — próximo ponto aberto, ou o primeiro do dia. */
+    val mapaParaRastreio = remember(todos) {
+        if (todos.isEmpty()) return@remember null
+        val proximo = todos
+            .flatMap { mapa -> mapa.reservas.map { mapa to it } }
+            .filter { !statusEmbarqueResolvido(it.second.status?.id) }
+            .minByOrNull { it.second.hora ?: "99:99" }
+        proximo?.first?.id ?: todos.first().id
+    }
+    val reservasPendentes = remember(todos) {
+        todos.sumOf { mapa ->
+            mapa.reservas.count { !statusEmbarqueResolvido(it.status?.id) }
+        }
+    }
+    val aoIniciarOuParar: () -> Unit = {
+        if (embarqueAtivo) {
+            if (reservasPendentes > 0) {
+                Toast.makeText(
+                    contextoTela,
+                    contextoTela.getString(R.string.mapa_embarque_finalize_antes, reservasPendentes),
+                    Toast.LENGTH_LONG,
+                ).show()
+            } else {
+                aoAlternarEmbarque(null)
+            }
+        } else if (mapaParaRastreio != null) {
+            aoAlternarEmbarque(mapaParaRastreio)
+        }
+    }
 
     val (paxPresentes, paxReservados) = remember(mapaAtual) {
         val reservas = mapaAtual?.reservas.orEmpty()
@@ -442,6 +529,14 @@ fun TelaMapaEmbarque(
                         Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                 }
+
+                BotaoIniciarEmbarqueMapa(
+                    ehHoje = ehHoje,
+                    embarqueAtivo = embarqueAtivo,
+                    temMapa = mapaParaRastreio != null,
+                    bloqueioOutroAparelho = bloqueioOutroAparelho,
+                    aoAlternar = aoIniciarOuParar,
+                )
 
                 LegendaAtrasoMapa(
                     paxPresentes = if (mapaAtual != null) paxPresentes else null,
@@ -903,7 +998,10 @@ fun TelaMapaEmbarque(
             }
         }
 
-        editando?.let { (mapa, reserva) ->
+        editando?.let { (mapaAberto, reserva) ->
+            // Sempre lê o mapa fresco do estado — senão o realtime atualiza a
+            // lista e o dialog continua com o snapshot antigo.
+            val mapa = mapas.orEmpty().firstOrNull { it.id == mapaAberto.id } ?: mapaAberto
             val atual = mapa.reservas.firstOrNull { it.id == reserva.id } ?: reserva
             DialogCheckInEmbarque(
                 // A conferência fecha contra o saldo + produtos, como no web
@@ -2134,6 +2232,68 @@ private data class OpcaoStatusEmbarque(
     val permitido: Boolean,
     val corAtiva: Color,
 )
+
+/**
+ * Botão Iniciar/Parar embarque do Mapa — o mesmo do Geocheck-in.
+ * Fica fora de [TelaMapaEmbarque] para não inchá-la ainda mais (limite ART).
+ */
+@Composable
+private fun BotaoIniciarEmbarqueMapa(
+    ehHoje: Boolean,
+    embarqueAtivo: Boolean,
+    temMapa: Boolean,
+    bloqueioOutroAparelho: String?,
+    aoAlternar: () -> Unit,
+) {
+    val bloqueadoPorOutro = bloqueioOutroAparelho != null && !embarqueAtivo
+    val mostrarIniciarOuParar = !bloqueadoPorOutro && ehHoje && !Sessao.ehAdmin &&
+        (temMapa || embarqueAtivo)
+    if (!mostrarIniciarOuParar && !bloqueadoPorOutro) return
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Start,
+    ) {
+        if (bloqueadoPorOutro) {
+            Text(
+                text = bloqueioOutroAparelho!!,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(FormaBotaoPequeno)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        if (mostrarIniciarOuParar) {
+            val fundo = if (embarqueAtivo) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            val texto = if (embarqueAtivo) {
+                MaterialTheme.colorScheme.onError
+            } else {
+                MaterialTheme.colorScheme.onPrimary
+            }
+            Text(
+                text = stringResource(
+                    if (embarqueAtivo) R.string.embarque_parar else R.string.embarque_iniciar,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = texto,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(FormaBotaoPequeno)
+                    .background(fundo)
+                    .clickable(onClick = aoAlternar)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
 
 /**
  * "O guia já resolveu esta reserva" — mesma noção do web (STATUS_RESOLVIDOS):

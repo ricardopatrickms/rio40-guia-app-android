@@ -9,3 +9,7 @@
 .cxx
 local.properties
 .env
+
+# Assinatura de release: nunca versionar
+keystore.properties
+*.jks

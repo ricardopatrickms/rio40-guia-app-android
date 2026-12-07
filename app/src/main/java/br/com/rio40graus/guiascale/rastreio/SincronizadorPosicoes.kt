@@ -86,12 +86,38 @@ object SincronizadorPosicoes {
                             capturado_em = formato.format(Date(it.capturadoEm)),
                             mapa_id = it.mapaId,
                         )
-                    }
+                    },
+                    // A trava de um aparelho por vez: quem capturou assina o
+                    // lote, e é assim que o servidor renova a sessão (ou
+                    // detecta que ela é de outro). Ver GuiaPosicaoController.
+                    dispositivo_id = Aparelho.id(contexto),
                 )
 
                 try {
-                    Rede.api.enviarPosicoes(lote)
+                    val resposta = Rede.api.enviarPosicoes(lote)
                     dao.marcarEnviadas(pendentes.map { it.id })
+
+                    if (resposta.conflito_embarque == true) {
+                        /*
+                         * Outro aparelho detém o embarque (este iniciou sem
+                         * rede e só agora conferiu). Os pontos já subiram —
+                         * não se perdem —, mas continuar capturando misturaria
+                         * dois trajetos. Para o rastreio DESTE aparelho e
+                         * deixa o recado para a tela mostrar. O encerramento
+                         * leva o meu dispositivo_id, então a sessão do dono
+                         * não é fechada por engano.
+                         */
+                        val onde = resposta.conflito_aparelho
+                            ?.let { " em outro aparelho ($it)" }
+                            ?: " em outro aparelho"
+                        EstadoRastreio.marcarConflito(
+                            contexto,
+                            "O embarque já está sendo rastreado$onde. Para não duplicar o trajeto, " +
+                                "o rastreio deste aparelho foi interrompido.",
+                        )
+                        RastreioService.parar(contexto)
+                        return true
+                    }
                 } catch (erro: Exception) {
                     // Falhou (sem rede, p.ex.): nada marcado, a fila guarda e a
                     // próxima chamada sobe de novo. Ponto nenhum se perde.

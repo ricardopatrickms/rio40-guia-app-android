@@ -96,15 +96,45 @@ data class PosicaoEnviada(
     val mapa_id: Int?,
 )
 
-data class LotePosicoes(val posicoes: List<PosicaoEnviada>)
+data class LotePosicoes(
+    val posicoes: List<PosicaoEnviada>,
+    /** Quem capturou — a trava de um aparelho por vez. Ver Aparelho. */
+    val dispositivo_id: String? = null,
+)
 
 data class PedidoEncerramento(
     val latitude: Double,
     val longitude: Double,
     val mapa_id: Int?,
+    val dispositivo_id: String? = null,
 )
 
-data class RespostaLote(val ok: Boolean, val gravadas: Int)
+/** Pedido da trava ao apertar "Iniciar embarque". */
+data class PedidoInicioEmbarque(
+    val dispositivo_id: String,
+    val aparelho: String?,
+    val mapa_id: Int?,
+)
+
+/**
+ * O estado da sessão de embarque do guia (iniciar/status). `meu` = a sessão
+ * ativa é DESTE aparelho. No 409 o corpo traz os mesmos campos + `error`.
+ */
+data class RespostaInicioEmbarque(
+    val ativo: Boolean? = null,
+    val meu: Boolean? = null,
+    val iniciado_em: String? = null,
+    val aparelho: String? = null,
+    val error: String? = null,
+)
+
+data class RespostaLote(
+    val ok: Boolean,
+    val gravadas: Int,
+    /** A sessão viva é de outro aparelho: este deve parar de rastrear. */
+    val conflito_embarque: Boolean? = null,
+    val conflito_aparelho: String? = null,
+)
 
 /** Resposta do envio de foto: a URL pública da foto nova. */
 data class FotoResposta(val foto: String? = null)
@@ -540,6 +570,17 @@ interface ApiGuias {
     /** Encerramento do embarque: marca no painel onde o guia parou. */
     @POST("guia/embarque/encerrar")
     suspend fun encerrarEmbarque(@Body corpo: PedidoEncerramento): Response<Unit>
+
+    /**
+     * A trava de um aparelho por vez: 200 = pode ligar o GPS; 409 = outro
+     * aparelho já iniciou (a frase vem no corpo). Response para ler o código.
+     */
+    @POST("guia/embarque/iniciar")
+    suspend fun iniciarEmbarque(@Body corpo: PedidoInicioEmbarque): Response<RespostaInicioEmbarque>
+
+    /** O estado da trava, para sincronizar o botão ao abrir/atualizar a tela. */
+    @GET("guia/embarque/status")
+    suspend fun statusEmbarque(@Query("dispositivo_id") dispositivoId: String): RespostaInicioEmbarque
 
     /** O guia troca a própria foto (cabeçalho, perfil e avatar do mapa). */
     @Multipart
@@ -1173,7 +1214,15 @@ object Rede {
                 .header("Accept", "application/json")
                 .build()
         }
-        cadeia.proceed(pedido)
+        val resposta = cadeia.proceed(pedido)
+        // Token morto: tira da sessão e manda a tela de volta ao login.
+        // Login/admin-login podem devolver 401 com senha errada — não contar.
+        val caminho = resposta.request.url.encodedPath
+        val ehLogin = caminho.endsWith("/login") || caminho.endsWith("/admin/login")
+        if (resposta.code == 401 && !token.isNullOrBlank() && !ehLogin) {
+            Sessao.notificarExpirada()
+        }
+        resposta
     }
 
     private val cliente = OkHttpClient.Builder()

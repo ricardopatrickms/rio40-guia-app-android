@@ -7,7 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.os.Build
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import br.com.rio40graus.guiascale.MainActivity
@@ -75,17 +79,55 @@ object Avisos {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        val iconeApp = bitmapDoApp(contexto)
+        val conteudo = RemoteViews(contexto.packageName, R.layout.notificacao_aviso).apply {
+            setTextViewText(R.id.notificacao_titulo, titulo)
+            setTextViewText(R.id.notificacao_texto, texto)
+            if (iconeApp != null) {
+                setImageViewBitmap(R.id.notificacao_icone, iconeApp)
+            } else {
+                setImageViewResource(R.id.notificacao_icone, R.mipmap.ic_launcher)
+            }
+        }
+
+        // A foto do app vai só no RemoteViews (esquerda). setLargeIcon
+        // duplicava a mesma imagem à direita.
         val notificacao = NotificationCompat.Builder(contexto, CANAL)
+            // Ainda obrigatório (barra de status): silhueta branca.
             .setSmallIcon(R.drawable.ic_notificacao)
+            .setColor(ContextCompat.getColor(contexto, R.color.marca))
             .setContentTitle(titulo)
             .setContentText(texto)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            .setCustomContentView(conteudo)
+            .setCustomBigContentView(conteudo)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pendente)
             .build()
 
         contexto.getSystemService(NotificationManager::class.java)
             .notify(System.currentTimeMillis().toInt(), notificacao)
+    }
+
+    /**
+     * Foto colorida do ícone do app.
+     *
+     * O mipmap adaptive não vira bitmap no BitmapFactory — desenhamos o ícone
+     * do pacote; se falhar, usamos o PNG em drawable-nodpi.
+     */
+    private fun bitmapDoApp(contexto: Context): Bitmap? {
+        runCatching {
+            val drawable = contexto.packageManager.getApplicationIcon(contexto.packageName)
+            val lado = 192
+            val bitmap = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, lado, lado)
+            drawable.draw(canvas)
+            return bitmap
+        }
+
+        return BitmapFactory.decodeResource(contexto.resources, R.drawable.ic_app_notificacao)
     }
 }

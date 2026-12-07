@@ -67,6 +67,7 @@ import br.com.rio40graus.guiascale.rede.MapaEmbarque
 import br.com.rio40graus.guiascale.rede.ParcelaOpcao
 import br.com.rio40graus.guiascale.rede.ReservaEmbarque
 import br.com.rio40graus.guiascale.rede.RespostaMotivos
+import br.com.rio40graus.guiascale.rede.RespostaInicioEmbarque
 import br.com.rio40graus.guiascale.rede.RespostaPosicoesDia
 import sh.calvin.reorderable.ReorderableColumn
 import androidx.compose.runtime.key
@@ -239,6 +240,12 @@ fun TelaEmbarque(
     aoCarregarTodosAdmin: ((data: String, aoTerminar: (RespostaPosicoesTodos?) -> Unit) -> Unit)? = null,
     /** usu_id cujo canal guia.{id} o tempo real escuta (o guia logado ou o inspecionado). */
     usuIdTempoReal: Int? = null,
+    /**
+     * O estado da trava de embarque no servidor (outro aparelho rastreando?).
+     * A tela confere ao abrir/atualizar e quando o tempo real avisa — o botão
+     * "Iniciar embarque" vira aviso enquanto a sessão for de outro aparelho.
+     */
+    aoCarregarStatusEmbarque: ((RespostaInicioEmbarque?) -> Unit) -> Unit = { it(null) },
     /** Salva a nova ordem dos pontos de um mapa — o mesmo do Mapa de embarque. */
     aoOrdenarReservas: ((mapaId: Int, ids: List<Int>, aoTerminar: (String?) -> Unit) -> Unit)? = null,
 ) {
@@ -271,6 +278,30 @@ fun TelaEmbarque(
     val dataExibicao = remember(dataSelecionada) { formatarDataBr(dataSelecionada) }
     val idsMapas = remember(mapas) { mapas.orEmpty().map { it.id } }
     val mapaParaRastreio = remember(mapas) { mapaDoEmbarque(mapas) }
+
+    /*
+     * A trava de um aparelho por vez: o rótulo quando a sessão ativa é de
+     * OUTRO aparelho ("Galaxy A54"), para o botão virar aviso em vez de
+     * "Iniciar embarque". O servidor é a fonte da verdade — isto aqui é só o
+     * espelho, rebuscado ao abrir/atualizar e nos eventos de início/fim.
+     */
+    var bloqueioOutroAparelho by remember { mutableStateOf<String?>(null) }
+
+    fun sincronizarTrava() {
+        if (comoAdmin) return
+        aoCarregarStatusEmbarque { r ->
+            bloqueioOutroAparelho = if (r?.ativo == true && r.meu != true && !embarqueAtivo) {
+                r.aparelho?.let { "Embarque em outro aparelho ($it)" }
+                    ?: "Embarque em outro aparelho"
+            } else {
+                null
+            }
+        }
+    }
+
+    LaunchedEffect(ehHoje, recarregar, embarqueAtivo) {
+        if (ehHoje) sincronizarTrava() else bloqueioOutroAparelho = null
+    }
 
     LaunchedEffect(dataSelecionada, recarregar) {
         carregando = true
@@ -523,7 +554,14 @@ fun TelaEmbarque(
         val conexao = br.com.rio40graus.guiascale.rede.TempoReal(canaisTempoReal) { _, evento, dados ->
             when (evento) {
                 "reserva.atualizada", "acerto.atualizado", "mapa.atualizado" -> atualizarEmSilencio()
+                // A trava virou (outro aparelho iniciou): confere no servidor.
+                "guia.inicio" -> if (!comoAdmin && !todosGuias) sincronizarTrava()
                 "guia.posicao", "guia.encerramento" -> {
+                    // O dono encerrou (neste aparelho ou no outro): a trava
+                    // pode ter liberado — confere no servidor.
+                    if (!comoAdmin && !todosGuias && evento == "guia.encerramento") {
+                        sincronizarTrava()
+                    }
                     if (todosGuias) {
                         // Qualquer guia se mexeu: rebusca os percursos (no máx. a cada 2s).
                         val agora = System.currentTimeMillis()
@@ -595,6 +633,8 @@ fun TelaEmbarque(
                     total = 0,
                     ehHoje = ehHoje,
                     embarqueAtivo = embarqueAtivo,
+                    temMapaEmbarque = mapaParaRastreio != null,
+                    bloqueioOutroAparelho = bloqueioOutroAparelho,
                     aoAbrirCalendario = { mostrarCalendario = true },
                     aoIrParaHoje = { dataSelecionada = hojeIso },
                     aoAtualizar = { recarregar++ },
@@ -654,6 +694,8 @@ fun TelaEmbarque(
                             total = pontos.size,
                             ehHoje = ehHoje,
                             embarqueAtivo = embarqueAtivo,
+                            temMapaEmbarque = mapaParaRastreio != null,
+                    bloqueioOutroAparelho = bloqueioOutroAparelho,
                             aoAbrirCalendario = { mostrarCalendario = true },
                             aoIrParaHoje = { dataSelecionada = hojeIso },
                             aoAtualizar = { recarregar++ },
@@ -916,6 +958,9 @@ private fun Cabecalho(
     total: Int,
     ehHoje: Boolean,
     embarqueAtivo: Boolean,
+    temMapaEmbarque: Boolean,
+    /** A sessão de embarque é de outro aparelho: o botão vira este aviso. */
+    bloqueioOutroAparelho: String? = null,
     aoAbrirCalendario: () -> Unit,
     aoIrParaHoje: () -> Unit,
     aoAtualizar: () -> Unit,
@@ -994,12 +1039,41 @@ private fun Cabecalho(
             }
         }
 
+        // Sem mapa de embarque não há o que iniciar (o rastro precisa de
+        // dono), então o botão some. Já com o embarque ativo o botão fica:
+        // é o "Encerrar embarque", e escondê-lo prenderia o guia no rastreio.
+        // Com a sessão em outro aparelho, no lugar do botão entra o aviso —
+        // e mesmo que o espelho esteja velho, o servidor barra o início (409).
+        val bloqueadoPorOutro = bloqueioOutroAparelho != null && !embarqueAtivo
+        val mostrarIniciarOuParar = !bloqueadoPorOutro && ehHoje && !Sessao.ehAdmin &&
+            (temMapaEmbarque || embarqueAtivo)
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (ehHoje) Arrangement.SpaceBetween else Arrangement.End,
+            horizontalArrangement = if (mostrarIniciarOuParar || bloqueadoPorOutro) {
+                Arrangement.SpaceBetween
+            } else {
+                Arrangement.End
+            },
         ) {
-            if (ehHoje && !Sessao.ehAdmin) {
+            if (bloqueadoPorOutro) {
+                Row(
+                    modifier = Modifier
+                        .clip(FormaBotaoPequeno)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = bloqueioOutroAparelho!!,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (mostrarIniciarOuParar) {
                 val fundoIniciar = if (embarqueAtivo) {
                     MaterialTheme.colorScheme.error
                 } else {

@@ -219,4 +219,25 @@ object Sessao {
 
         contexto.getSharedPreferences(ARQUIVO, Context.MODE_PRIVATE).edit { clear() }
     }
+
+    /**
+     * A API devolveu 401/403: o token não vale mais.
+     * Quem escuta (MainActivity) volta para a tela de entrar.
+     */
+    @Volatile
+    var aoSessaoExpirar: (() -> Unit)? = null
+
+    fun notificarExpirada() {
+        // Só memória aqui — o interceptor não tem Context. A tela limpa o disco.
+        token = null
+        login = null
+        nome = null
+        foto = null
+        usuId = null
+        tipo = null
+        guiaInspecionadoId = null
+        guiaInspecionadoParId = null
+        guiaInspecionadoNome = null
+        aoSessaoExpirar?.invoke()
+    }
 }

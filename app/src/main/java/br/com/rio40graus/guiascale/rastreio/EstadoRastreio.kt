@@ -17,6 +17,7 @@ object EstadoRastreio {
     private const val ARQUIVO = "guiascale.rastreio"
     private const val CHAVE_ATIVO = "ativo"
     private const val CHAVE_MAPA = "mapa_id"
+    private const val CHAVE_CONFLITO = "conflito_aviso"
 
     /** Guardado como -1 porque SharedPreferences não tem Int nulo. */
     private const val SEM_MAPA = -1
@@ -44,5 +45,24 @@ object EstadoRastreio {
             // carimbaria o percurso seguinte com o mapa de ontem.
             remove(CHAVE_MAPA)
         }
+    }
+
+    /**
+     * O aviso "outro aparelho detém o embarque" para a tela mostrar.
+     *
+     * Quem descobre o conflito é a sincronização (segundo plano, talvez com o
+     * app fechado); quem mostra é a tela. O recado fica no disco até ser lido
+     * uma vez — ler apaga, para o aviso não virar um fantasma a cada abertura.
+     */
+    fun marcarConflito(contexto: Context, aviso: String) {
+        prefs(contexto).edit { putString(CHAVE_CONFLITO, aviso) }
+    }
+
+    fun consumirConflito(contexto: Context): String? {
+        val aviso = prefs(contexto).getString(CHAVE_CONFLITO, null)
+        if (aviso != null) {
+            prefs(contexto).edit { remove(CHAVE_CONFLITO) }
+        }
+        return aviso
     }
 }

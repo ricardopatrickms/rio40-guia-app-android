@@ -12,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
- * Liga este celular ao guia logado na guias-api (tabela guias_dispositivos),
+ * Liga este celular ao guia logado na guias-api (tabela usuarios_tokens_firebase),
  * para o servidor saber para onde mandar o push.
  *
  * Nada aqui pode travar o app: sem sinal, sem Firebase ou com erro da API,

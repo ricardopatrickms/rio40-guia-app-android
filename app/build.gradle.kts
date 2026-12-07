@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,7 +10,7 @@ plugins {
 
 android {
     namespace = "br.com.rio40graus.guiascale"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "br.com.rio40graus.guiascale"
@@ -22,9 +24,9 @@ android {
          * para um aparelho que não entrega a função principal.
          */
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
 
-        versionCode = 1
+        versionCode = 3
         versionName = "0.1.0"
 
 
@@ -85,8 +87,31 @@ android {
      */
     val reverbDeDebug = (project.findProperty("guiascale.reverbHost") as String?) ?: "10.0.2.2"
     val reverbPortaDeDebug = (project.findProperty("guiascale.reverbPort") as String?) ?: "8081"
-    val reverbChaveDeDebug = (project.findProperty("guiascale.reverbKey") as String?) ?: "opx8lx6vovc4gfjtu95f"
+    // Mesma chave do Reverb local (comunicacao + painel + scale-guide-pro).
+    val reverbChaveDeDebug = (project.findProperty("guiascale.reverbKey") as String?) ?: "1cd107674c576f3b7270"
     val reverbChaveServidor = "788fa5fcae01ab3ab5c25c31cb1d0151"
+
+    /*
+     * Assinatura de release (chave de upload da Play Store).
+     *
+     * Os dados ficam em keystore.properties, na raiz do projeto, fora do git.
+     * Sem esse arquivo o release cai na chave de debug: instala no celular,
+     * mas a Play Store recusa.
+     */
+    val arquivoKeystore = rootProject.file("keystore.properties")
+    val dadosKeystore = Properties().apply {
+        if (arquivoKeystore.exists()) arquivoKeystore.inputStream().use { load(it) }
+    }
+    signingConfigs {
+        if (arquivoKeystore.exists()) {
+            create("release") {
+                storeFile = file(dadosKeystore.getProperty("storeFile"))
+                storePassword = dadosKeystore.getProperty("storePassword")
+                keyAlias = dadosKeystore.getProperty("keyAlias")
+                keyPassword = dadosKeystore.getProperty("keyPassword")
+            }
+        }
+    }
 
     buildTypes {
         debug {
@@ -130,10 +155,10 @@ android {
             buildConfigField("int", "REVERB_PORT", "443")
             buildConfigField("boolean", "REVERB_TLS", "true")
             buildConfigField("String", "REVERB_KEY", "\"$reverbChaveServidor\"")
-            // Sem keystore de produção no projeto: assina com a chave de DEBUG
-            // só para o APK ser instalável. Mesmo pacote+SHA-1 do debug, então o
-            // Maps funciona. NÃO é assinatura real de produção (trocar quando houver keystore).
-            signingConfig = signingConfigs.getByName("debug")
+            // Chave de upload quando houver keystore.properties; senão, debug
+            // (só para o APK ser instalável — a Play Store não aceita).
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 

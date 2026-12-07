@@ -3,6 +3,9 @@
     <!-- Fundo do adaptive icon / splash: branco — o logo Rio 40° é azul. -->
     <color name="ic_launcher_background">#FFFFFF</color>
 
+    <!-- Azul da marca: tinge o smallIcon branco da notificação. -->
+    <color name="marca">#0B3A6E</color>
+
     <!-- O fundo do app web (60 14% 97%). Serve de windowBackground para a
          janela nascer nesta cor: sem isso o sistema mostra um branco puro no
          meio segundo antes de o Compose desenhar, e a troca aparece. -->

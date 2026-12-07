@@ -77,6 +77,7 @@ private val CIDADES_SELETOR = listOf(
 private val fmtIso = SimpleDateFormat("yyyy-MM-dd", Locale("pt", "BR"))
 private val fmtBr = SimpleDateFormat("EEE, d 'de' MMM", Locale("pt", "BR"))
 private val fmtHora = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+private val fmtHoraSeg = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR"))
 
 private fun hojeIso(): String = fmtIso.format(java.util.Date())
 
@@ -639,7 +640,13 @@ private fun BlocoTrafego(
                 contentPadding = PaddingValues(horizontal = 10.dp),
                 enabled = !carregando,
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Atualizar", modifier = Modifier.size(16.dp))
+                // Girando enquanto busca: sem isso o clique parecia morto,
+                // porque a rota antiga continua na tela durante a recarga.
+                if (carregando) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Atualizar", modifier = Modifier.size(16.dp))
+                }
             }
         }
 
@@ -665,7 +672,9 @@ private fun BlocoTrafego(
                     Text(chegada, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Text("saindo agora do Rio", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     atualizadoEm?.let { at ->
-                        val quando = fmtHora.format(java.util.Date(at))
+                        // Com segundos: se a rota volta igual (OSRM é
+                        // determinístico), o horário é a prova visível da recarga.
+                        val quando = fmtHoraSeg.format(java.util.Date(at))
                         val extra = if (intervalo > 0) {
                             val mm = (restanteSeg / 60).toString().padStart(2, '0')
                             val ss = (restanteSeg % 60).toString().padStart(2, '0')

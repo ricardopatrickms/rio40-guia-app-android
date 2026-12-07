@@ -77,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import br.com.rio40graus.guiascale.dados.BancoLocal
 import br.com.rio40graus.guiascale.dados.Posicao
+import br.com.rio40graus.guiascale.rastreio.Aparelho
 import br.com.rio40graus.guiascale.rastreio.EstadoRastreio
 import br.com.rio40graus.guiascale.push.Avisos
 import br.com.rio40graus.guiascale.push.Dispositivo
@@ -135,6 +137,7 @@ import br.com.rio40graus.guiascale.rede.PasseiosDoGuia
 import br.com.rio40graus.guiascale.rede.PedidoBloqueios
 import br.com.rio40graus.guiascale.rede.PedidoOrdemReservas
 import br.com.rio40graus.guiascale.rede.PedidoIdioma
+import br.com.rio40graus.guiascale.rede.PedidoInicioEmbarque
 import br.com.rio40graus.guiascale.rede.PedidoLogin
 import br.com.rio40graus.guiascale.rede.PedidoOcorrencia
 import br.com.rio40graus.guiascale.rede.PedidoPagamentos
@@ -335,7 +338,7 @@ class MainActivity : ComponentActivity() {
                         aoSalvarProdutos = ::salvarProdutos,
                         aoCarregarNomeGuia = ::carregarNomeGuia,
                         aoPedirPermissoes = ::pedirPermissoes,
-                        aoLigar = { mapaId -> iniciarRastreio(mapaId) },
+                        aoLigar = { mapaId -> iniciarEmbarqueComTrava(mapaId) },
                         aoDesligar = { RastreioService.parar(this) },
                         aoAbrirBateria = ::abrirIsencaoDeBateria,
                     )
@@ -542,7 +545,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (statusId == STATUS_CHECK_IN && !EstadoRastreio.ativo(this@MainActivity)) {
-                    iniciarRastreio(mapaId)
+                    // Pela trava também: o check-in entra, mas o GPS só liga
+                    // se nenhum outro aparelho já estiver rastreando.
+                    iniciarEmbarqueComTrava(mapaId)
                 }
 
                 aoTerminar(null)
@@ -1284,6 +1289,55 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * O "Iniciar embarque" com a trava de um aparelho por vez.
+     *
+     * Antes de ligar o GPS, pede a sessão ao servidor: se outro aparelho da
+     * mesma conta já iniciou, ele responde 409 e aqui só mostramos a frase —
+     * o serviço nem sobe. Sem rede (ou com o servidor falhando), inicia assim
+     * mesmo: a conferência acontece no primeiro lote de posições que subir,
+     * e é o SincronizadorPosicoes quem para este aparelho se houver conflito.
+     * O guia em área sem sinal não pode ficar sem rastreio por causa da trava.
+     */
+    private fun iniciarEmbarqueComTrava(mapaId: Int?) {
+        // Admin não rastreia (a inspeção é só leitura): mantém o caminho de
+        // sempre, sem passar pela trava.
+        if (Sessao.ehAdmin) {
+            iniciarRastreio(mapaId)
+            return
+        }
+
+        lifecycleScope.launch {
+            val liberado = try {
+                val resposta = Rede.api.iniciarEmbarque(
+                    PedidoInicioEmbarque(
+                        dispositivo_id = Aparelho.id(this@MainActivity),
+                        aparelho = Aparelho.rotulo(),
+                        mapa_id = mapaId,
+                    ),
+                )
+                when {
+                    resposta.isSuccessful -> true
+                    resposta.code() == 409 -> {
+                        Toast.makeText(
+                            this@MainActivity,
+                            mensagemDeErro(this@MainActivity, resposta),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        false
+                    }
+                    // Outro erro do servidor: a trava não pode travar o guia.
+                    else -> true
+                }
+            } catch (erro: Exception) {
+                // Sem rede: liga agora e confere na sincronização.
+                true
+            }
+
+            if (liberado) iniciarRastreio(mapaId)
+        }
+    }
+
+    /**
      * Liga o rastreio com segurança.
      *
      * Se a permissão de localização já existe, sobe o serviço agora. Se não,
@@ -1430,11 +1484,31 @@ private fun Tela(
     var confirmandoSaida by remember { mutableStateOf(false) }
     var saindo by remember { mutableStateOf(false) }
 
+    // O recado da trava (outro aparelho detém o embarque e este parou de
+    // rastrear): quem descobre é a sincronização, quem mostra é esta tela.
+    var avisoConflitoEmbarque by remember { mutableStateOf<String?>(null) }
+
     // Lido do EstadoRastreio, e não guardado só aqui: o rastreio pode ter sido
     // ligado pelo check-in, ou continuar de uma sessão anterior do app.
     var rastreando by remember { mutableStateOf(EstadoRastreio.ativo(contexto)) }
     var pendentes by remember { mutableStateOf(0) }
     var podeEmSegundoPlano by remember { mutableStateOf(MainActivity.temPermissaoDeFundo(contexto)) }
+
+    // 401 da API: limpa o disco e volta ao login (não fica preso no Painel).
+    // O interceptor roda fora da main — posta de volta antes de mexer no Compose.
+    DisposableEffect(Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Sessao.aoSessaoExpirar = {
+            main.post {
+                Sessao.limpar(contexto)
+                autenticado = false
+                rastreando = false
+                erro = contexto.getString(R.string.erro_sessao)
+                aba = Aba.PAINEL
+            }
+        }
+        onDispose { Sessao.aoSessaoExpirar = null }
+    }
 
     // Enquanto a tela estiver aberta, mostra a fila andando. É o único jeito de
     // o guia saber que o rastreio está de fato gravando.
@@ -1444,6 +1518,9 @@ private fun Tela(
             pendentes = dao.quantasPendentes()
             podeEmSegundoPlano = MainActivity.temPermissaoDeFundo(contexto)
             rastreando = EstadoRastreio.ativo(contexto)
+
+            // O conflito descoberto pela sincronização, uma vez só.
+            EstadoRastreio.consumirConflito(contexto)?.let { avisoConflitoEmbarque = it }
 
             /*
              * O trajeto sai da fila local, e não da API: o ponto está aqui
@@ -1598,6 +1675,24 @@ private fun Tela(
                             aoCarregarNomeGuia = aoCarregarNomeGuia,
                             aoCarregarProdutos = aoCarregarProdutos,
                             aoSalvarProdutos = aoSalvarProdutos,
+                            embarqueAtivo = rastreando,
+                            aoAlternarEmbarque = { mapaId ->
+                                if (rastreando) {
+                                    aoDesligar()
+                                    rastreando = false
+                                } else {
+                                    aoLigar(mapaId)
+                                }
+                            },
+                            aoCarregarStatusEmbarque = { aoTerminar ->
+                                escopoTela.launch {
+                                    aoTerminar(
+                                        runCatching {
+                                            Rede.api.statusEmbarque(Aparelho.id(contexto))
+                                        }.getOrNull(),
+                                    )
+                                }
+                            },
                         )
 
                         Aba.CHECK_LIST -> TelaCheckList(
@@ -1632,13 +1727,27 @@ private fun Tela(
                                     aoDesligar()
                                     rastreando = false
                                 } else {
-                                    // aoLigar já cuida da permissão: pede e só
-                                    // sobe o serviço quando ela for concedida.
+                                    // aoLigar pede a trava ao servidor e cuida
+                                    // da permissão: só sobe o serviço quando
+                                    // estiver liberado. O `rastreando` se
+                                    // atualiza sozinho pelo EstadoRastreio no
+                                    // polling da tela — presumir `true` aqui
+                                    // mostraria "Encerrar" mesmo bloqueado.
                                     aoLigar(mapaId)
-                                    rastreando = true
                                 }
                             },
                             aoCarregarTrajeto = aoCarregarTrajeto,
+                            // A trava de um aparelho por vez, para o botão do
+                            // Geocheck-in espelhar a sessão do servidor.
+                            aoCarregarStatusEmbarque = { aoTerminar ->
+                                escopoTela.launch {
+                                    aoTerminar(
+                                        runCatching {
+                                            Rede.api.statusEmbarque(Aparelho.id(contexto))
+                                        }.getOrNull(),
+                                    )
+                                }
+                            },
                             dataInicial = dataGeocheckin,
                             aoTrocarData = { dataGeocheckin = it },
                             // Admin: o mapa mostra o GUIA inspecionado (posição + nome), como no web.
@@ -1723,6 +1832,23 @@ private fun Tela(
             dismissButton = {
                 TextButton(onClick = { confirmandoSaida = false }) {
                     Text(stringResource(R.string.cancelar))
+                }
+            },
+        )
+    }
+
+    // A trava parou o rastreio deste aparelho (outro detém o embarque):
+    // um aviso só, com o porquê — sem isto o guia só veria o botão voltar
+    // para "Iniciar embarque" sem explicação.
+    if (avisoConflitoEmbarque != null) {
+        AlertDialog(
+            onDismissRequest = { avisoConflitoEmbarque = null },
+            title = { Text(stringResource(R.string.embarque_conflito_titulo)) },
+            text = { Text(avisoConflitoEmbarque!!) },
+            shape = FormaCartao,
+            confirmButton = {
+                TextButton(onClick = { avisoConflitoEmbarque = null }) {
+                    Text(stringResource(R.string.entendi))
                 }
             },
         )
