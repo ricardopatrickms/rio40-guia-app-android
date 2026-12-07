@@ -13,3 +13,6 @@ local.properties
 # Assinatura de release: nunca versionar
 keystore.properties
 *.jks
+
+# Firebase: configuração do projeto (não versionar)
+app/google-services.json
