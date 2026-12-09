@@ -24,7 +24,15 @@ class PushService : FirebaseMessagingService() {
         val texto = mensagem.notification?.body ?: mensagem.data["mensagem"]
         if (titulo.isNullOrBlank() && texto.isNullOrBlank()) return
 
-        Avisos.mostrar(this, titulo.orEmpty(), texto.orEmpty(), mensagem.data)
+        // Id estável pelo objeto (mapa/escala/…), sem misturar o tipo: no
+        // Gerar mapa às vezes vinham "mapa_gerado" e "reserva" com o mesmo
+        // mapa_id e viravam 2–3 avisos na bandeja.
+        val idFixo = listOf("bloqueio_id", "escala_id", "mapa_id", "fatura_id")
+            .asSequence()
+            .mapNotNull { chave -> mensagem.data[chave]?.toIntOrNull() }
+            .firstOrNull()
+
+        Avisos.mostrar(this, titulo.orEmpty(), texto.orEmpty(), mensagem.data, idFixo)
     }
 
     /**

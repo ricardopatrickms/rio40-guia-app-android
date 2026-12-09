@@ -2,6 +2,7 @@ package br.com.rio40graus.guiascale
 
 import android.widget.Toast
 import androidx.annotation.DrawableRes
+import br.com.rio40graus.guiascale.push.Avisos
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -193,13 +194,36 @@ fun TelaPainel(
         val conexao = TempoReal(listOf("guia.$id")) { _, evento, dados ->
             if (evento == "bloqueio.atualizado") {
                 recarregarBloqueios++
-                val situacao = dados?.get("situacao")?.asString.orEmpty()
-                val aviso = when (situacao.lowercase()) {
-                    "aprovada" -> "Seu bloqueio foi aprovado"
-                    "recusada" -> "Seu bloqueio foi recusado"
-                    else -> "Bloqueio atualizado"
+                val situacao = dados?.get("situacao")?.asString.orEmpty().lowercase()
+                val bloqueioId = dados?.get("bloqueio_id")?.asInt ?: 0
+                val tipo = when (situacao) {
+                    "aprovada" -> "bloqueio_aprovado"
+                    "recusada" -> "bloqueio_recusado"
+                    else -> "bloqueio_atualizado"
                 }
-                Toast.makeText(contexto, aviso, Toast.LENGTH_SHORT).show()
+                val (titulo, texto) = when (situacao) {
+                    "aprovada" -> "Bloqueio aprovado" to
+                        "Seu pedido de bloqueio foi aceito. Acesse o aplicativo para conferir."
+                    "recusada" -> "Bloqueio recusado" to
+                        "Seu pedido de bloqueio foi recusado. Acesse o aplicativo para conferir."
+                    else -> "Bloqueio atualizado" to
+                        "Houve uma atualização no seu bloqueio. Acesse o aplicativo para conferir."
+                }
+                // Notificação de sistema (não Toast): se o FCM falhar e o
+                // Reverb chegar, o guia ainda vê o aviso na bandeja.
+                // Id alinhado ao PushService para não duplicar quando os dois vêm.
+                val idFixo = if (bloqueioId > 0) 31 * tipo.hashCode() + bloqueioId else null
+                Avisos.mostrar(
+                    contexto.applicationContext,
+                    titulo,
+                    texto,
+                    mapOf(
+                        "tipo" to tipo,
+                        "bloqueio_id" to bloqueioId.toString(),
+                        "situacao" to situacao,
+                    ),
+                    idFixo,
+                )
             }
         }
         conexao.ligar()

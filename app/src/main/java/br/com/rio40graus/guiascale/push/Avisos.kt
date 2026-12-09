@@ -60,12 +60,23 @@ object Avisos {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
 
-    fun mostrar(contexto: Context, titulo: String, texto: String, dados: Map<String, String>) {
+    /**
+     * @param idFixo se informado, atualiza a mesma notificação (evita duplicar
+     * quando o aviso chega por FCM e também pelo Reverb).
+     */
+    fun mostrar(
+        contexto: Context,
+        titulo: String,
+        texto: String,
+        dados: Map<String, String>,
+        idFixo: Int? = null,
+    ) {
         if (!podeNotificar(contexto)) return
 
         // Por ora o toque só abre o app. SINGLE_TOP: se ele já está aberto, volta
         // para a frente como estava, sem recriar a tela. Os dados do push seguem
         // como extras para, no futuro, cada aviso abrir a sua tela.
+        val id = idFixo ?: System.currentTimeMillis().toInt()
         val abrir = Intent(contexto, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -74,7 +85,7 @@ object Avisos {
         }
         val pendente = PendingIntent.getActivity(
             contexto,
-            System.currentTimeMillis().toInt(),
+            id,
             abrir,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -90,8 +101,10 @@ object Avisos {
             }
         }
 
-        // A foto do app vai só no RemoteViews (esquerda). setLargeIcon
-        // duplicava a mesma imagem à direita.
+        // Foto do app só no RemoteViews (esquerda). Não usar
+        // DecoratedCustomViewStyle: no One UI ele desenha o ícone do app
+        // ao lado do layout e a imagem fica duplicada. Tampouco setLargeIcon:
+        // no Android 12+ ele aparece à direita e no One UI soma outro círculo.
         val notificacao = NotificationCompat.Builder(contexto, CANAL)
             // Ainda obrigatório (barra de status): silhueta branca.
             .setSmallIcon(R.drawable.ic_notificacao)
@@ -100,7 +113,6 @@ object Avisos {
             .setContentText(texto)
             .setCustomContentView(conteudo)
             .setCustomBigContentView(conteudo)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
@@ -108,7 +120,7 @@ object Avisos {
             .build()
 
         contexto.getSystemService(NotificationManager::class.java)
-            .notify(System.currentTimeMillis().toInt(), notificacao)
+            .notify(id, notificacao)
     }
 
     /**

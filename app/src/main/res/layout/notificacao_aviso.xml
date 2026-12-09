@@ -2,7 +2,8 @@
 <!--
     Layout próprio da notificação: no Android 12+ o sistema esconde o
     largeIcon (reduced.images) e o círculo à esquerda vira o smallIcon
-    (sino). Aqui a foto do app fica explícita no RemoteViews.
+    (sino). A foto do app fica só neste RemoteViews — sem
+    DecoratedCustomViewStyle, que no One UI desenhava um segundo círculo.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
